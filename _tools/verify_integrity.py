@@ -119,9 +119,8 @@ EXPECTED_MISSING_RE = re.compile(
 # in the repo — after that a missing file is a real break.
 AWAITING_CLIENT = {
     # Nothing is awaited right now. The project completion guidelines arrived
-    # in English on 2026-11-19; the French page links to that same file until
-    # Alumo's French one comes (then: add ...-guidelines-fr.pdf and repoint
-    # the French page's button — no entry needed here).
+    # in English on 2026-11-19 and in French on 2026-11-30; each page links
+    # to its own language's file.
 }
 awaiting_client = []  # (page, line, url)
 

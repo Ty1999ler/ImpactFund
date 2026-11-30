@@ -771,3 +771,13 @@ Client (2026-11-20): the lists are to exist BEFORE go-live.
   and one completion test upload on staging, with the lists in place, is the test.
 - Server config for go-live, in each config.php:  winners 'list' => 'ImpactFundPayments',
   completion 'list' => 'ImpactFundCompletionReports'.
+
+## French guidelines and the French privacy policy — 2026-11-30 (branch claude/fr-guidelines-privacy)
+- Alumo's French guidelines arrived: assets/docs/project-completion-report-guidelines-fr.pdf.
+  The French completion page's button now opens it (it opened the English file until now).
+- /fr/privacy-policy/: the client pointed out the policy was still in English there (the French
+  winners and completion pages link to it). Alumo publishes its policy in English only and has
+  no French version on alumo.ca; ASEQ's French policy is a different document (the health plan's),
+  so it could not be used. The text is now OUR French translation of Alumo's English policy,
+  headed "Traduction de la politique de confidentialité d'Alumo" — NOT reviewed by Alumo.
+  The Winnipeg address is left as written. Keep it in step with /privacy-policy/ if that changes.
