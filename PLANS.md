@@ -781,3 +781,22 @@ Client (2026-11-20): the lists are to exist BEFORE go-live.
   so it could not be used. The text is now OUR French translation of Alumo's English policy,
   headed "Traduction de la politique de confidentialité d'Alumo" — NOT reviewed by Alumo.
   The Winnipeg address is left as written. Keep it in step with /privacy-policy/ if that changes.
+
+## Laura's edits of 2026-12-16 — BUILT 2026-12-16 (branch claude/laura-dec16-edits)
+Her email "Student Impact Fund - Website Changes" has two parts. Part one (before Jan 3) is built here:
+- About, Project Eligibility: a third group at the END of #eligibility, "Engineering projects and
+  case competitions" / "Projets de génie et compétitions de cas" (wording hers, EN + FR).
+- Submit your idea, step 2: a "Plan ahead" / "Prévoyez à l'avance" note (send the form 1 to 2 weeks
+  before the deadline). Her French said "formulaire de signature du partenaire"; the site calls
+  that form "formulaire d'attestation" everywhere (client decision, Aug 2026), so the note uses
+  the site's name. Flagged to her.
+- Home FAQ "What should I expect after I submit my project?": one more sentence (reply in about
+  1 to 2 months), EN + FR.
+- Both partner sign-off PDFs replaced, same file names (partner-sign-off-form-en.pdf,
+  formulaire-attestation-fr.pdf), so every link still works. The new forms add a "Name of
+  authorized campus representative" field. Noticed, not changed (the files are Alumo's): the
+  project summary box no longer enforces 1,500 characters though its label still says so, and
+  the French form has typos that were already in the old file.
+Part two (the reopening at Jan 3, 11:59 pm ET — "now open" banner, form back, dates Jan 4 to
+Mar 1, 2027) is NOT built here: see "January 4, 2027 reopen" above. Tyler wants the round and
+its dates set in one place for the whole site; design to agree first.
