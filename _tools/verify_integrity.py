@@ -13,10 +13,12 @@ Checks, for the 29 tracked page files (12 live + 4 private + 2 policy stubs +
      private pages.
   6. One submission window on the live pages: every tag with data-opens-at or
      data-closes-at carries both, each an ISO date WITH an explicit offset,
-     opens before closes, and all live pages share one value of each; the
-     server's close date (DEFAULT_CLOSES_AT in api/apply.php, and the
-     top-level closes_at example in api/config.example.php) equals that
-     close. The private pages are outside this window.
+     opens before closes, and all live pages share one value of each; that
+     pair is one of the rounds committed in api/_lib.php
+     (schedule_default_rounds — the list the server gates on when
+     api/config.php names none), worked out in Eastern time; and every
+     data-round / data-round-needs value is one /js/main.js knows. The
+     private pages are outside this window.
   P. Private (unlisted) pages: carry noindex,nofollow, are absent from
      sitemap.xml and robots.txt, and are linked from no live page. They are deliberately NOT
      required to be in the nav or the sitemap — the opposite. Every shared
@@ -34,7 +36,7 @@ import io
 import os
 import re
 import sys
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -358,14 +360,87 @@ OPENS_RE = re.compile(r'\bdata-opens-at\s*=\s*"([^"]*)"')
 CLOSES_RE = re.compile(r'\bdata-closes-at\s*=\s*"([^"]*)"')
 # Same pattern as /js/main.js and api/_lib.php schedule_time().
 ISO_OFFSET_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?([+-]\d{2}:\d{2}|Z)$")
-# Server-side copies of the close date: (file, pattern, must be present).
-# The committed default the release gates on, and the documented example a
-# new api/config.php is copied from (an explicit '' there is skipped). Only
-# the TOP-LEVEL closes_at (4-space indent): the winners block has its own.
-SERVER_CLOSES = [
-    ("api/apply.php", re.compile(r"^const DEFAULT_CLOSES_AT = '([^']*)';", re.M), True),
-    ("api/config.example.php", re.compile(r"^    'closes_at'\s*=>\s*'([^']+)'", re.M), False),
-]
+# The rounds the release ships with: schedule_default_rounds() in
+# api/_lib.php, one round per line in exactly this form. The server gates on
+# them (unless api/config.php carries its own 'rounds'), so the dates written
+# on the pages have to be one of them: if they drift, the pages invite
+# applications api/apply.php refuses (or the other way round).
+ROUNDS_FILE = "api/_lib.php"
+ROUNDS_FUNC_RE = re.compile(r"function schedule_default_rounds\(\): array \{\n\s*return \[\n(.*?)\n\s*\];\n\}", re.S)
+ROUND_LINE_RE = re.compile(
+    r"^\s*\['name' => '([^']+)', 'name_fr' => '([^']+)', 'opens' => '([^']+)', 'closes' => '([^']+)'\],\s*$")
+ROUND_TIME_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$")
+# What /js/main.js writes (data-round) and hides (data-round-needs).
+ROUND_KINDS = {"current", "next", "next-opens", "pill-closed", "list"}
+ROUND_ATTR_RE = re.compile(r'\bdata-round\s*=\s*"([^"]*)"')
+ROUND_NEEDS_RE = re.compile(r'\bdata-round-needs\s*=\s*"([^"]*)"')
+ROUND_FORM_RE = re.compile(r'\bdata-round-form\s*=\s*"([^"]*)"')
+
+
+def nth_sunday(year, month, n):
+    first = date(year, month, 1)
+    return first + timedelta(days=(6 - first.weekday()) % 7 + 7 * (n - 1))
+
+
+def eastern_iso(raw, end):
+    """A round's 'opens' / 'closes' as api/schedule.php writes it: an ISO date
+    with the Eastern offset of that day ("2027-03-01T23:59:59-05:00"), or
+    None. Same reading as schedule_round_time() in api/_lib.php: no time =
+    00:00:00 for an opening and 23:59:59 for a close, and a closing HH:MM
+    runs to the end of its minute. Daylight time is the rule in force since
+    2007 (second Sunday of March to first Sunday of November, 2 am)."""
+    m = ROUND_TIME_RE.match(raw)
+    if not m:
+        return None
+    y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    has_time = m.group(4) is not None
+    hh = int(m.group(4)) if has_time else (23 if end else 0)
+    mi = int(m.group(5)) if has_time else (59 if end else 0)
+    ss = int(m.group(6)) if m.group(6) is not None else (59 if end else 0)
+    try:
+        local = datetime(y, mo, d, hh, mi, ss)
+    except ValueError:
+        return None
+    dst_start = datetime.combine(nth_sunday(y, 3, 2), datetime.min.time()) + timedelta(hours=2)
+    dst_end = datetime.combine(nth_sunday(y, 11, 1), datetime.min.time()) + timedelta(hours=2)
+    offset = "-04:00" if dst_start <= local < dst_end else "-05:00"
+    return local.strftime("%Y-%m-%dT%H:%M:%S") + offset
+
+
+def committed_rounds():
+    """[(name, opens ISO, closes ISO)] from api/_lib.php, or None (reported)."""
+    try:
+        src = io.open(os.path.join(ROOT, *ROUNDS_FILE.split("/")), encoding="utf-8").read()
+    except (IOError, OSError) as e:
+        add(ROUNDS_FILE, "schedule", "cannot read: %s" % e)
+        return None
+    body = ROUNDS_FUNC_RE.search(src.replace("\r\n", "\n"))
+    if not body:
+        add(ROUNDS_FILE, "schedule", "schedule_default_rounds() not found in its expected form")
+        return None
+    rounds = []
+    for line in body.group(1).split("\n"):
+        if not line.strip() or line.strip().startswith("//"):
+            continue
+        m = ROUND_LINE_RE.match(line)
+        if not m:
+            add(ROUNDS_FILE, "schedule", "a committed round is not on one line in the "
+                "expected form: %s" % line.strip())
+            continue
+        name, _, opens, closes = m.groups()
+        o, c = eastern_iso(opens, False), eastern_iso(closes, True)
+        if o is None or c is None:
+            add(ROUNDS_FILE, "schedule", "round %s: opens/closes is not 'YYYY-MM-DD' or "
+                "'YYYY-MM-DD HH:MM'" % name)
+            continue
+        if parse_schedule_date(o) >= parse_schedule_date(c):
+            add(ROUNDS_FILE, "schedule", "round %s: opens is not before closes" % name)
+            continue
+        rounds.append((name, o, c))
+    if not rounds:
+        add(ROUNDS_FILE, "schedule", "no committed round could be read")
+        return None
+    return rounds
 
 
 def parse_schedule_date(value):
@@ -412,27 +487,27 @@ def check_schedule(texts):
         if len(vals) > 1:
             add("(site-wide)", "schedule", "%s differs across live pages: %s"
                 % (label, sorted(vals)))
-    # The server's own close date has to move with the pages: if it drifts,
-    # api/apply.php refuses applications the pages invite (or keeps taking
-    # them after the advertised deadline). forms-smoke only reads it back.
-    for path, regex, required in SERVER_CLOSES:
-        try:
-            src = io.open(os.path.join(ROOT, *path.split("/")), encoding="utf-8").read()
-        except (IOError, OSError) as e:
-            add(path, "schedule", "cannot read: %s" % e)
+    # The server's own rounds have to move with the pages.
+    rounds = committed_rounds()
+    if rounds and len(opens) == 1 and len(closes) == 1:
+        pair = (next(iter(opens)), next(iter(closes)))
+        if pair not in [(o, c) for _, o, c in rounds]:
+            add("(site-wide)", "schedule", "the pages' window %s to %s is not one of the "
+                "rounds committed in %s: %s" % (pair[0], pair[1], ROUNDS_FILE,
+                "; ".join("%s = %s to %s" % r for r in rounds)))
+    # The text /js/main.js writes from the rounds.
+    for page in LIVE_PAGES:
+        text = texts.get(page)
+        if text is None:
             continue
-        found = regex.findall(src)
-        if not found:
-            if required:
-                add(path, "schedule", "no line matching %s" % regex.pattern)
-            continue
-        for value in found:
-            if parse_schedule_date(value) is None:
-                add(path, "schedule", "closes_at %r is not an ISO date with an "
-                    "explicit offset" % value)
-            elif len(closes) == 1 and value not in closes:
-                add(path, "schedule", "closes_at %s differs from data-closes-at %s "
-                    "on the live pages" % (value, next(iter(closes))))
+        code = COMMENT_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+        for regex, allowed, label in ((ROUND_ATTR_RE, ROUND_KINDS, "data-round"),
+                                      (ROUND_NEEDS_RE, {"next"}, "data-round-needs"),
+                                      (ROUND_FORM_RE, {"title"}, "data-round-form")):
+            for m in regex.finditer(code):
+                if m.group(1) not in allowed:
+                    add(page, "schedule", "line %d: %s=%r is not one of %s"
+                        % (line_of(code, m.start()), label, m.group(1), sorted(allowed)))
 
 
 # ---------------------------------------------------------------- driver

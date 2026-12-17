@@ -10,14 +10,11 @@
 
 require __DIR__ . '/_lib.php';
 
-/* Close of the CURRENT submission window, committed so the release itself
-   carries the gate and production doesn't depend on a hand edit. Used when
-   api/config.php has no 'closes_at' key; a config value overrides it (only
-   an explicit '' = never closes, which is what api/config.ci.php does). Must
-   equal data-closes-at in the HTML pages: _tools/verify_integrity.py check 6
-   compares this line (and config.example.php's closes_at) with them, so
-   keep it in exactly this one-line form. */
-const DEFAULT_CLOSES_AT = '2026-10-22T23:59:59-04:00';
+/* When applications are open is no longer set here: it is the list of rounds
+   (schedule_rounds in _lib.php — 'rounds' in api/config.php, else the list
+   committed there, so the release itself carries the gate and production
+   doesn't depend on a hand edit). The old top-level opens_at / closes_at
+   config keys and DEFAULT_CLOSES_AT are gone and are NOT read any more. */
 const DEFAULT_CLOSE_GRACE_MINUTES = 15;
 
 require_post();
@@ -31,42 +28,30 @@ if (empty($_POST) && empty($_FILES) && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 
 
 honeypot_check();
 
-/* ---------- schedule gates ----------
-   Both run BEFORE rate_limit(): a refusal does no work, so it shouldn't use
-   up the 5-per-hour budget, and a late applicant who retries keeps getting
-   the (localized) closed message instead of "Too many requests".
+/* ---------- schedule gate ----------
+   Runs BEFORE rate_limit(): a refusal does no work, so it shouldn't use up
+   the 5-per-hour budget, and a late applicant who retries keeps getting the
+   (localized) closed message instead of "Too many requests".
    The client-side swap (data-opens-at / data-closes-at in the pages,
    ?preview-form=1, ?preview-at=) only changes what is VISIBLE; actual
-   submissions are gated here, and nothing here reads the query string. */
+   submissions are gated here, and nothing here reads the query string.
 
-/* Server-side open date. */
-$opensAt = strtotime((string)($cfg['opens_at'] ?? ''));
-if ($opensAt && time() < $opensAt) {
-    respond(403, ['ok' => false, 'error' => 'Submissions are not open yet.']);
-}
-
-/* Server-side close date (Oct 2026): closes_at from api/config.php when the
-   key is there, else DEFAULT_CLOSES_AT above.
+   An application is taken only while a round is open (schedule_rounds in
+   _lib.php: 'rounds' in api/config.php, else the committed list).
    close_grace_minutes: PHP runs this script only after the WHOLE upload has
    arrived (post_max_size 60M, api/.user.ini), so someone who pressed Submit
    at 11:59 pm on a slow connection reaches this line minutes later.
-   A closes_at that is set but isn't an ISO date with an explicit offset
-   fails CLOSED (and is logged): a typo must never leave the form open, and a
-   date without an offset would be read in the server's own time zone.
-   Only the exact string '' means "never closes"; false, a number or a
-   whitespace-only string is a typo like any other (null = key absent). */
-$closesRaw = (array_key_exists('closes_at', $cfg) && $cfg['closes_at'] !== null)
-    ? $cfg['closes_at'] : DEFAULT_CLOSES_AT;
-if ($closesRaw !== '') {
-    $closesAt = is_string($closesRaw) ? schedule_time(trim($closesRaw)) : false;
-    $graceMinutes = array_key_exists('close_grace_minutes', $cfg)
-        ? (int)$cfg['close_grace_minutes'] : DEFAULT_CLOSE_GRACE_MINUTES;
-    if ($closesAt === false) {
-        error_log('apply.php: closes_at ' . var_export($closesRaw, true) . ' is not an ISO date with an offset; refusing submissions until it is fixed');
-    }
-    if ($closesAt === false || time() >= $closesAt + 60 * max(0, $graceMinutes)) {
-        respond(403, ['ok' => false, 'error' => 'Submissions are now closed.']);
-    }
+   A round that cannot be read is left out (and logged), so a typo fails
+   CLOSED. "Not open yet" is said only while a round is still to come;
+   anything else is "closed". The two messages are keys in
+   /js/apply-form.js — keep them byte for byte. */
+$graceMinutes = array_key_exists('close_grace_minutes', $cfg)
+    ? max(0, (int)$cfg['close_grace_minutes']) : DEFAULT_CLOSE_GRACE_MINUTES;
+$rounds = schedule_rounds($cfg);
+$round = schedule_open_round($rounds, time(), $graceMinutes);
+if ($round === null) {
+    respond(403, ['ok' => false, 'error' => schedule_has_upcoming($rounds, time())
+        ? 'Submissions are not open yet.' : 'Submissions are now closed.']);
 }
 
 rate_limit('apply', 5, 3600);
@@ -241,6 +226,9 @@ $record = [
     'id' => $submissionId,
     'received_utc' => gmdate('c'),
     'test' => $isTest,
+    /* The round it was sent in, kept with the submission: a delivery retried
+       after the round has changed (api/redeliver.php) still files it here. */
+    'round' => $round['name'],
     'fields' => $data,
     'files' => array_map(fn($s) => $s['name'], $stored),
 ];
@@ -270,7 +258,7 @@ if ($mode === 'email') {
     if (!$sent) $deliveryError = 'send_mail returned false (transport details are in the server error log)';
 } elseif ($mode === 'graph') {
     try {
-        graph_deliver(apply_graph_config($cfg), $submissionId, apply_graph_fields($data, $submissionId), $stored, $isTest);
+        graph_deliver(apply_graph_config($cfg, $round['name']), $submissionId, apply_graph_fields($data, $submissionId), $stored, $isTest);
     } catch (Throwable $e) {
         $deliveryError = $e->getMessage();
     }

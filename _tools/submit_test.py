@@ -653,8 +653,8 @@ def main(argv=None):
         print("  - Archive on the server: <submissions_dir>/%s/submission.json (\"test\": %s)"
               % (answer.get("id"), "false" if local else "true"))
     elif error in ("Submissions are now closed.", "Submissions are not open yet."):
-        print("Refused by the schedule gate: that server's api/config.php (or the committed "
-              "DEFAULT_CLOSES_AT) says submissions are closed or not open yet.")
+        print("Refused by the schedule gate: that server's rounds ('rounds' in api/config.php, "
+              "else the list committed in api/_lib.php) say submissions are closed or not open yet.")
     elif error == "Form backend is not configured yet.":
         print("That server has no api/config.php yet (form backend not configured).")
     elif status == 429 and error:

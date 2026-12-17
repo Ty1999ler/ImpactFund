@@ -15,13 +15,15 @@ return [
 
     'max_file_mb'  => 10,
 
-    /* Empty = submissions always open, so CI can exercise apply.php. */
-    'opens_at' => '',
-
-    /* Empty = never closes (an explicit '' also overrides the default close
-       date committed in api/apply.php). forms-smoke.yml derives closed copies
-       of this file with sed, so keep this line exactly as written. */
-    'closes_at' => '',
+    /* One round, open for the whole of CI's lifetime, so CI can exercise
+       apply.php (it replaces the list committed in api/_lib.php).
+       forms-smoke.yml derives its closed, grace, garbage and no-key copies of
+       this file with sed on the 'ci-round-closes' line and on the three
+       'ci-rounds' lines, so keep all of them exactly as written. */
+    'rounds' => [ // ci-rounds
+        ['name' => 'CI Open Round', 'name_fr' => 'Ronde CI', 'opens' => '2020-01-01', // ci-rounds
+         'closes' => '2099-12-31 23:59'], // ci-round-closes
+    ], // ci-rounds
     'close_grace_minutes' => 15,
 
     'trust_cloudflare_header' => false,
@@ -59,11 +61,9 @@ return [
        confirmation" variant (the send_confirmation line below); it fails
        loudly if any of those patterns stops matching.
        Deliberately NO closes_at key in this block: the "after the deadline"
-       variant inserts the only one, and the application smoke test's
-       closes_at seds match the top-level line by its text, so an empty
-       winners closes_at would be rewritten with it (its "no closes_at key"
-       step deletes and checks only the top-level line, by its 4-space
-       indent). */
+       variant inserts the only one. (The application smoke test's seds match
+       the top-level rounds lines by their // ci-round… markers, which must
+       not appear anywhere else in this file.) */
     'winners' => [
         'round'       => 'CI Round',
         'root_folder' => 'Winners (CI)',
