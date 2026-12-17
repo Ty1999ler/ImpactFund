@@ -21,7 +21,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="/assets/img/favicon-32.png" sizes="32x32">
   <link rel="icon" href="/assets/img/favicon-192.png" sizes="192x192">
-  <link rel="stylesheet" href="/css/style.css?v=9">
+  <link rel="stylesheet" href="/css/style.css?v=10">
   <link rel="stylesheet" href="/css/pages/about-the-fund.css?v=7">
 </head>
 <body>
@@ -278,7 +278,7 @@ The annual $250,000 fund is dedicated entirely to bringing your meaningful campu
          ?preview-at=<ISO date with offset>.
          This card was missed when the other two were wired up and was still
          reading "will open soon" after submissions had opened. -->
-    <section class="period" data-opens-at="2026-08-31T18:30:00-04:00" data-closes-at="2026-10-22T23:59:59-04:00">
+    <section class="period" data-opens-at="2027-01-04T00:00:00-05:00" data-closes-at="2027-03-01T23:59:59-05:00">
       <div class="container">
         <div class="period-card apply-form-closed">
           <div class="period-content">
@@ -286,7 +286,7 @@ The annual $250,000 fund is dedicated entirely to bringing your meaningful campu
               <img src="/assets/img/logo-alumo.svg" alt="Alumo logo" width="117">
             </div>
             <h2 class="period-kicker text-size-28-70-tight">The next submission period:</h2>
-            <h3 class="period-date text-size-72-70-tight">January 4 to March 1, 2027</h3>
+            <h3 class="period-date text-size-72-70-tight" data-round="next" data-round-form="title">January 4 to March 1, 2027</h3>
             <p class="period-status text-size-20-31-9-tightpx">Submissions are currently closed.</p>
             <p class="period-note text-size-16-24-tightpx">Have a cool project in mind but need money to make it happen? The Student Impact Fund is here to help!</p>
             <div class="btn btn-white btn-icon btn-icon-primary period-btn">
@@ -308,18 +308,16 @@ The annual $250,000 fund is dedicated entirely to bringing your meaningful campu
             <div class="period-logo">
               <img src="/assets/img/logo-alumo.svg" alt="Alumo logo" width="117">
             </div>
-            <h2 class="period-kicker text-size-28-70-tight">The Fall submission period is now open!</h2>
-            <h3 class="period-date text-size-72-70-tight">From: September 1st to October 22nd</h3>
-            <!-- Deadline extension (client, Oct 15 2026): the Fall 2026 window was
-                 extended from Oct 15 to Oct 22. Remove at the January reopen. -->
-            <p class="period-extension">The original deadline was October 15th. Since this is our very first submission period, we've extended it by one week to give you time for last-minute submissions.</p>
+            <h2 class="period-kicker text-size-28-70-tight">The submission period is now open.</h2>
+            <h3 class="period-date text-size-72-70-tight" data-round="current" data-round-form="title">January 4 to March 1, 2027</h3>
             <div class="btn btn-primary period-cta">
               <a href="/apply-now/"><span>Apply Now</span></a>
             </div>
             <!-- Next window, added under the CTA (client, Sept 2026). Small and
                  quiet on purpose: it is a footnote to the open period above it,
-                 not a competing announcement. -->
-            <p class="period-next">Next submission period: January 4 to March 1, 2027</p>
+                 not a competing announcement. Shown by /js/main.js only when
+                 the rounds list holds a round after this one. -->
+            <p class="period-next" data-round-needs="next" hidden>Next submission period: <span data-round="next">to be announced</span></p>
           </div>
           <div class="period-art">
             <img src="/assets/img/shape-blob-orange.svg" alt="">
@@ -417,7 +415,7 @@ The annual $250,000 fund is dedicated entirely to bringing your meaningful campu
     </div>
   </footer>
 
-  <script src="/js/main.js?v=8"></script>
+  <script src="/js/main.js?v=9"></script>
   <!-- Analytics + consent banner. Inert unless the hostname is listed in
        ENABLED_HOSTS inside the file. -->
   <script src="/js/analytics.js?v=4" defer></script>

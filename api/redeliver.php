@@ -95,6 +95,10 @@ function redeliver_one(array $cfg, string $dir, string $id): string {
     /* Sent from a test copy of the site? A cron run has no host to tell, so
        it is what apply.php recorded (absent, as in older archives = no). */
     $test = ($record['test'] ?? false) === true;
+    /* The round it was sent in (apply.php records it since Dec 2026), so a
+       retry after the round has changed still files it where it belongs.
+       Absent in older archives: null leaves graph.round as configured. */
+    $round = isset($record['round']) && is_string($record['round']) ? $record['round'] : null;
 
     /* Deliver with today's configured mode, not the marker's: if the mode was
        switched because the old transport is what broke, the retry should use
@@ -141,7 +145,7 @@ function redeliver_one(array $cfg, string $dir, string $id): string {
             if (!$sent) $error = 'send_mail returned false (transport details are in the server error log)';
         } else {
             try {
-                graph_deliver(apply_graph_config($cfg), $id, apply_graph_fields($data, $id), $stored, $test);
+                graph_deliver(apply_graph_config($cfg, $round), $id, apply_graph_fields($data, $id), $stored, $test);
             } catch (Throwable $e) {
                 $error = $e->getMessage();
             }

@@ -45,25 +45,48 @@ return [
        Must match FILE_MAX_BYTES in js/apply-form.js and api/.user.ini. */
     'max_file_mb'  => 10,
 
-    /* Applications are rejected server-side before this moment (ISO date with
-       timezone). Empty string = always open. */
-    'opens_at' => '2026-09-01T00:00:00-04:00',
+    /* THE SUBMISSION ROUNDS — the one spot that says when applications are
+       open and what each round is called. Everything follows it: the form
+       (api/apply.php takes applications only while a round is open — 403
+       "Submissions are not open yet." before one, "Submissions are now
+       closed." after), the SharePoint round folder and Round column for
+       applications, and on the pages the hero pill, the orange period cards,
+       the dates in the text and the form's open/closed swap (they read this
+       list from api/schedule.php).
 
-    /* Applications are rejected server-side (403 "Submissions are now
-       closed.") from closes_at + close_grace_minutes onward. ISO date WITH an
-       offset: Eastern is -04:00 until Nov 1, -05:00 after. Only the empty
-       string '' = never closes; leave the key OUT (or null) to use
-       DEFAULT_CLOSES_AT committed in api/apply.php. Must equal data-closes-at
-       in the HTML pages (verify_integrity.py check 6 compares this line too):
-       the pages only change what is visible, this is the actual gate. Any
-       other value that isn't an ISO date with an offset — false included —
-       REFUSES every submission (fail closed, logged), so after any edit run
-       the safe probe (stores nothing):
+       LEAVE THE KEY OUT to use the list the release was built with
+       (schedule_default_rounds in api/_lib.php) — the normal case, and what
+       the written text of the pages matches. PUT IT IN to change a date or
+       add the next round without a deploy: it replaces that list entirely and
+       is live within about a minute. List the rounds oldest first; keep a
+       round that is running or still to come, drop one that is long over.
+
+         name / name_fr   what the round is called in English and French
+         opens / closes   'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM', EASTERN time —
+                          winter or summer time is worked out for you, never
+                          type an offset. opens with no time = 00:00 that
+                          day; closes with no time = to the end of that day;
+                          a closing 'HH:MM' runs to the end of that minute.
+
+       While a round is open the pages name the one after it as the "next
+       submission period"; once it has closed they name the next one in the
+       list, or say "to be announced" when there is none. So add the next
+       round as soon as its dates are known — there is no switch-over day.
+
+       A round that cannot be read (no name, an impossible date, opens not
+       before closes, overlapping the round before it) is LEFT OUT and logged
+       — the form fails closed, never open. After any edit run the safe probe
+       (stores nothing):
          curl -sS -w "\n%{http_code}\n" -F primary_first_name=probe https://<host>/api/apply.php
-       422 = open, 403 = closed.
-       close_grace_minutes keeps accepting briefly after closes_at for uploads
-       already in flight (15 when the key is absent). */
-    'closes_at' => '2026-10-22T23:59:59-04:00',
+       422 = open, 403 = closed; and https://<host>/api/schedule.php shows
+       the rounds as the pages see them.
+       close_grace_minutes keeps accepting briefly after a close for uploads
+       already in flight (15 when the key is absent).
+       (The old top-level 'opens_at' / 'closes_at' keys are no longer read.) */
+    // 'rounds' => [
+    //     ['name' => 'Winter 2027', 'name_fr' => 'Hiver 2027', 'opens' => '2027-01-04 00:00', 'closes' => '2027-03-01 23:59'],
+    //     ['name' => 'Fall 2027',   'name_fr' => 'Automne 2027', 'opens' => '2027-09-01', 'closes' => '2027-10-15'],
+    // ],
     'close_grace_minutes' => 15,
 
     /* Test submissions. Leave the key OUT for automatic: a form sent from a
@@ -131,18 +154,21 @@ return [
         'list_id'       => '',   // list that receives one item per submission
         'drive_id'      => '',   // document library drive for the files
 
-        /* Round-first folder layout (Nov 2026). With round set, applications
-           file under  <round> / Projects / Region / Project title - School /
+        /* Round-first folder layout (Nov 2026). Applications file under
+           <round> / Projects / Region / Project title - School /
            — the round folder that also holds that round's Payments and
            Completion report folders (the winners and completion blocks
-           below). Left '' they file under  Region / Project title - School /
-           at the top of the library, where Fall 2026's applications are.
-           SET IT WHEN A NEW ROUND OPENS (e.g. 'Spring 2027'), and change it
-           at each round after. projects_folder renames the "Projects" level.
-           With round set, each application's ROW also gets a "Round" value —
-           so the list (list_id above) must have a single-line-of-text column
-           named Round BEFORE this is set: SharePoint refuses a row naming a
-           column it does not have, and applications would queue for retry. */
+           below) — and each application's ROW gets a "Round" value.
+           LEAVE round '' (Dec 2026): the round is then the name of the round
+           the application was sent in, from the list of rounds above, and
+           changes by itself from one round to the next. A value here
+           overrides that for every application. projects_folder renames the
+           "Projects" level.
+           The list (list_id above) must have a single-line-of-text column
+           named Round: SharePoint refuses a row naming a column it does not
+           have, and applications would queue for retry.
+           (Fall 2026's applications, sent before this, sit under
+           Region / Project title - School / at the top of the library.) */
         'round'           => '',
         'projects_folder' => 'Projects',
 
@@ -182,8 +208,8 @@ return [
            'none' for no deadline at all. Left empty or out, the page stays
            closed — a page that takes banking documents must never stay open
            for good because a key was forgotten. (It stays '' in THIS file on
-           purpose, so a config copied from here keeps the page closed. The
-           integrity check reads only the top-level closes_at above.);
+           purpose, so a config copied from here keeps the page closed. This
+           page's dates are its own: the rounds above are for applications.);
          - opens_at is '' or such a date. -04:00 is EDT, -05:00 is EST: a
            deadline after Nov 1, 2026 needs -05:00. A value without an
            offset, or one that isn't a real date (2026-11-31), closes the page

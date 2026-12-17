@@ -180,6 +180,164 @@ function schedule_time(string $raw) {
     return strtotime($raw);
 }
 
+/* ---------- Submission rounds (Dec 2026) ----------
+   ONE list says when applications are open and what each round is called.
+   Everything follows it: api/apply.php takes applications only while a round
+   is open, files them under that round's name in SharePoint, and the pages
+   read the same list from api/schedule.php (/js/main.js) for the pill, the
+   orange period cards, the dates in the text and the form itself.
+
+   Where the list comes from:
+     1. 'rounds' in api/config.php, when that key is there — THE one spot to
+        change a date or add the next round on a running site (live within
+        about a minute, no deploy);
+     2. otherwise the list committed just below, so a release opens and
+        closes on time with no hand edit on the server.
+   The pages also carry the committed round's dates as written text, so they
+   read correctly if api/schedule.php cannot be reached; _tools/
+   verify_integrity.py check 6 fails when the pages and this list disagree.
+   Keep each round on ONE line in exactly this form: that check reads it.
+
+   A round:  name / name_fr  what it is called (also the SharePoint folder
+                             and the Round column: name),
+             opens / closes  'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM', EASTERN time
+                             (America/Toronto — winter or summer time is
+                             worked out here, nobody types an offset).
+                             opens without a time = 00:00 that day; closes
+                             without a time = 23:59:59 that day; a closing
+                             'HH:MM' runs to the end of that minute. */
+const SCHEDULE_TZ = 'America/Toronto';
+
+function schedule_default_rounds(): array {
+    return [
+        ['name' => 'Winter 2027', 'name_fr' => 'Hiver 2027', 'opens' => '2027-01-04 00:00', 'closes' => '2027-03-01 23:59'],
+    ];
+}
+
+/* A round's opening ($end false) or closing ($end true) moment as epoch
+   seconds, or null. Eastern time unless the value carries its own offset
+   ("2027-03-01T23:59:59-05:00", read by winners_parse_time). Only a real
+   calendar date and clock time: nothing is ever rolled forward. */
+function schedule_round_time($raw, bool $end): ?int {
+    if (!is_string($raw)) return null;
+    $raw = trim($raw);
+    if (preg_match('/([+-]\d{2}:\d{2}|Z)$/', $raw)) return winners_parse_time($raw);
+    if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/', $raw, $m)) return null;
+    if (!checkdate((int)$m[2], (int)$m[3], (int)$m[1])) return null;
+    $hasTime = isset($m[4]) && $m[4] !== '';
+    $hasSec  = isset($m[6]) && $m[6] !== '';
+    $h = $hasTime ? (int)$m[4] : ($end ? 23 : 0);
+    $i = $hasTime ? (int)$m[5] : ($end ? 59 : 0);
+    $s = $hasSec ? (int)$m[6] : ($end ? 59 : 0);
+    if ($h > 23 || $i > 59 || $s > 59) return null;
+    try {
+        $dt = new DateTimeImmutable(
+            sprintf('%04d-%02d-%02d %02d:%02d:%02d', (int)$m[1], (int)$m[2], (int)$m[3], $h, $i, $s),
+            new DateTimeZone(SCHEDULE_TZ)
+        );
+    } catch (Exception $e) {
+        return null;
+    }
+    return $dt->getTimestamp();
+}
+
+/* The rounds in force, oldest first: config's 'rounds' when the key is there
+   (null counts as absent), else the committed list. Each comes back as
+   ['name', 'name_fr', 'opens_ts', 'closes_ts']; the window is
+   [opens_ts, closes_ts).
+   FAIL CLOSED: a round that cannot be read — no name, a date that is not a
+   real one, opens not before closes, or one that starts before the round
+   ahead of it has ended — is left out and logged, never guessed at. So a typo
+   keeps the form shut; it can never leave it open. 'rounds' => [] is a valid
+   way to say "no round at all". */
+function schedule_rounds(array $cfg): array {
+    $raw = (array_key_exists('rounds', $cfg) && $cfg['rounds'] !== null)
+        ? $cfg['rounds'] : schedule_default_rounds();
+    if (!is_array($raw)) {
+        error_log("schedule: 'rounds' in config.php is not a list — submissions stay closed until it is fixed");
+        return [];
+    }
+    $rounds = [];
+    foreach ($raw as $n => $r) {
+        $label = 'schedule: round ' . (is_int($n) ? $n + 1 : (string)$n);
+        if (!is_array($r)) {
+            error_log("$label is not a list of settings — left out");
+            continue;
+        }
+        $name = isset($r['name']) && is_string($r['name']) ? trim($r['name']) : '';
+        if ($name === '') {
+            error_log("$label has no name — left out");
+            continue;
+        }
+        $nameFr = isset($r['name_fr']) && is_string($r['name_fr']) ? trim($r['name_fr']) : '';
+        $opens  = schedule_round_time($r['opens'] ?? null, false);
+        $closes = schedule_round_time($r['closes'] ?? null, true);
+        if ($opens === null || $closes === null) {
+            error_log("$label ($name): " . ($opens === null ? 'opens' : 'closes')
+                . " is not a date (use 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM', Eastern time) — left out");
+            continue;
+        }
+        if ($opens >= $closes) {
+            error_log("$label ($name): opens is not before closes — left out");
+            continue;
+        }
+        $rounds[] = ['name' => $name, 'name_fr' => $nameFr !== '' ? $nameFr : $name,
+                     'opens_ts' => $opens, 'closes_ts' => $closes];
+    }
+    usort($rounds, function ($a, $b) {
+        return $a['opens_ts'] <=> $b['opens_ts'];
+    });
+    $kept = [];
+    foreach ($rounds as $r) {
+        if ($kept && $r['opens_ts'] < $kept[count($kept) - 1]['closes_ts']) {
+            error_log("schedule: round {$r['name']} starts before {$kept[count($kept) - 1]['name']} has ended — left out");
+            continue;
+        }
+        $kept[] = $r;
+    }
+    return $kept;
+}
+
+/* The round taking applications at $now, or null. $graceMinutes keeps a
+   round "open" that long past its close, for an upload that was already on
+   its way (apply.php); the pages get 0. */
+function schedule_open_round(array $rounds, int $now, int $graceMinutes = 0): ?array {
+    foreach ($rounds as $r) {
+        if ($now >= $r['opens_ts'] && $now < $r['closes_ts'] + 60 * max(0, $graceMinutes)) return $r;
+    }
+    return null;
+}
+
+/* Is a round still to open after $now? (Tells "not open yet" from "closed".) */
+function schedule_has_upcoming(array $rounds, int $now): bool {
+    foreach ($rounds as $r) {
+        if ($r['opens_ts'] > $now) return true;
+    }
+    return false;
+}
+
+/* The rounds as api/schedule.php hands them to the pages: the two moments as
+   ISO dates with the Eastern offset of that day (what data-opens-at /
+   data-closes-at hold), and the Eastern CALENDAR days, so the page can write
+   "January 4 to March 1, 2027" without doing time-zone arithmetic. */
+function schedule_public(array $rounds): array {
+    $tz = new DateTimeZone(SCHEDULE_TZ);
+    $out = [];
+    foreach ($rounds as $r) {
+        $o = (new DateTimeImmutable('@' . $r['opens_ts']))->setTimezone($tz);
+        $c = (new DateTimeImmutable('@' . $r['closes_ts']))->setTimezone($tz);
+        $out[] = [
+            'name'      => $r['name'],
+            'name_fr'   => $r['name_fr'],
+            'opens_at'  => $o->format('Y-m-d\TH:i:sP'),
+            'closes_at' => $c->format('Y-m-d\TH:i:sP'),
+            'opens_on'  => $o->format('Y-m-d'),
+            'closes_on' => $c->format('Y-m-d'),
+        ];
+    }
+    return $out;
+}
+
 /* ---------- SMTP transport ----------
    Used when config has smtp.host; otherwise send_mail() falls back to PHP
    mail(). Authenticated SMTP is strongly preferred here: alumoimpact.ca
@@ -584,7 +742,11 @@ function parse_amount(string $value): ?float {
    application sits in the same round folder as that round's Payments and
    Completion report folders (winners_folder_segments); graph.projects_folder
    renames the "Projects" level. Without graph.round the region stays at the
-   top of the library, where Fall 2026's applications were filed. */
+   top of the library, where Fall 2026's applications were filed.
+   Since Dec 2026 $g['round'] is filled in by apply_graph_config with the
+   name of the round the application was sent in, unless config.php names
+   one — so "without graph.round" now only happens for a submission archived
+   before then and retried. */
 function apply_folder_segments(array $g, array $fields, bool $test = false): array {
     $province    = (string)($fields['Province'] ?? '');
     $institution = (string)($fields['Institution'] ?? '');
@@ -852,9 +1014,18 @@ function apply_graph_fields(array $data, string $submissionId): array {
 /* The graph config ready to hand to graph_deliver: the hour-long auth token
    is cached beside the archive — outside the webroot, in a directory already
    denied to the web. Saves a round trip to Microsoft on every delivery. */
-function apply_graph_config(array $cfg): array {
+/* $round: the name of the round the application was sent in (apply.php
+   passes the open round's, redeliver.php the one stored in submission.json).
+   It becomes graph.round — the round folder and the row's Round value —
+   unless config.php names a graph.round of its own, which wins. null (a
+   submission archived before Dec 2026, which has no round) leaves the config
+   as it is. So the SharePoint round follows the list of rounds by itself. */
+function apply_graph_config(array $cfg, ?string $round = null): array {
     $g = (array)($cfg['graph'] ?? []);
     $g['token_cache'] = rtrim((string)$cfg['submissions_dir'], '/\\') . '/.graph-token';
+    if ($round !== null && trim($round) !== '' && trim((string)($g['round'] ?? '')) === '') {
+        $g['round'] = trim($round);
+    }
     return $g;
 }
 

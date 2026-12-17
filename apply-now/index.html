@@ -21,7 +21,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="/assets/img/favicon-32.png" sizes="32x32">
   <link rel="icon" href="/assets/img/favicon-192.png" sizes="192x192">
-  <link rel="stylesheet" href="/css/style.css?v=9">
+  <link rel="stylesheet" href="/css/style.css?v=10">
   <link rel="stylesheet" href="/css/pages/apply-now.css?v=9">
   <!-- How to Submit merged into this page (Sept 2026), so it needs that page's
        stylesheet too. The two files share no selectors — checked — so loading
@@ -86,11 +86,16 @@
     <section class="apply-hero">
       <div class="container">
         <h1 class="apply-title text-size-72-72-tight">How to Submit a Project</h1>
-        <!-- Post-close note (client, Oct 2026): shown only OUTSIDE the
+        <!-- Closed note (client, Oct 2026): shown only OUTSIDE the
              submission window (data-show-when="closed", /js/main.js) — up here
              because the closed card is at the very bottom, below the four
-             steps. Keep its two dates identical to the form section's. -->
-        <p class="apply-closed-notice text-size-20-31-9-tightpx" data-opens-at="2026-08-31T18:30:00-04:00" data-closes-at="2026-10-22T23:59:59-04:00" data-show-when="closed" hidden>Submissions are closed for now. Please check back on January 4, 2027, when they reopen for Winter 2027!</p>
+             steps. Its second sentence names the day the next round opens
+             (written from the rounds list) and goes when there is none.
+             Open note (client, Dec 2026): shown only INSIDE the window, with
+             the open round's dates. Keep the dates of both identical to the
+             form section's. -->
+        <p class="apply-closed-notice text-size-20-31-9-tightpx" data-opens-at="2027-01-04T00:00:00-05:00" data-closes-at="2027-03-01T23:59:59-05:00" data-show-when="closed" hidden>Submissions are closed for now.<span data-round-needs="next"> Please check back on <span data-round="next-opens">January 4, 2027</span>, when they reopen!</span></p>
+        <p class="apply-open-notice text-size-20-31-9-tightpx" data-opens-at="2027-01-04T00:00:00-05:00" data-closes-at="2027-03-01T23:59:59-05:00" hidden>The submission period is open from <span data-round="current">January 4 to March 1, 2027</span>.</p>
       </div>
     </section>
 
@@ -184,7 +189,7 @@
          "closed" card does, automatically (handled in /js/main.js). Preview
          with ?preview-form=1 (open) or ?preview-at=<ISO date with offset>.
          Visual only: api/apply.php enforces the same dates from its config. -->
-    <section class="apply-form-section" data-opens-at="2026-08-31T18:30:00-04:00" data-closes-at="2026-10-22T23:59:59-04:00">
+    <section class="apply-form-section" data-opens-at="2027-01-04T00:00:00-05:00" data-closes-at="2027-03-01T23:59:59-05:00">
       <div class="container">
         <!-- Closed state (client, Sept 2026). The old text was a bare "This form
              is not yet available.", which read like a fault rather than a
@@ -197,7 +202,7 @@
             <img src="/assets/img/logo-alumo.svg" alt="Alumo logo" width="117">
           </div>
           <h2 class="apply-closed-kicker">Submissions are currently closed.</h2>
-          <p class="apply-closed-date">Next submission period: January 4 to March 1, 2027</p>
+          <p class="apply-closed-date">Next submission period: <span data-round="next">January 4 to March 1, 2027</span></p>
         </div>
         <div class="apply-form-card apply-form-open" hidden>
           <!-- ==================================================================
@@ -539,11 +544,11 @@
       </div>
     </div>
   </footer>
-  <script src="/js/main.js?v=8"></script>
+  <script src="/js/main.js?v=9"></script>
   <!-- Analytics + consent banner. Inert unless the hostname is listed in
        ENABLED_HOSTS inside the file. -->
   <script src="/js/analytics.js?v=4" defer></script>
   <script src="/js/schools-data.js?v=12"></script>
-  <script src="/js/apply-form.js?v=11"></script>
+  <script src="/js/apply-form.js?v=12"></script>
 </body>
 </html>

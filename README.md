@@ -105,11 +105,19 @@ or `caddy file-server --listen :8777`.
   `Dockerfile.php` instead — or serve from GoDaddy, where PHP just works.
 - Front-end wiring: `js/main.js` (contact) and `js/apply-form.js` (application;
   3-step).
-- Submission window: `data-opens-at` / `data-closes-at` (ISO dates WITH an
-  offset) on the scheduled elements swap the open/closed cards and notes
-  (`js/main.js`, once per page load); the server enforces the same window
-  with `opens_at` / `closes_at` (+ `close_grace_minutes`) in api/config.php,
-  and the default close date is committed in `api/apply.php`. Preview with
+- Submission rounds: ONE list says when applications are open and what each
+  round is called — `'rounds'` in api/config.php when that key is there
+  (change a date or add the next round there: live in about a minute, no
+  deploy), else the list committed in `api/_lib.php`
+  (`schedule_default_rounds`). Dates are typed in Eastern time
+  (`'2027-01-04 00:00'`), never with an offset. `api/apply.php` takes
+  applications only while a round is open (+ `close_grace_minutes`) and
+  files them under that round's name in SharePoint; the pages read the same
+  list from `/api/schedule.php` (`js/main.js`, once per page load) and set
+  the open/closed cards and notes (`data-opens-at` / `data-closes-at`) and
+  the dates in the text (`data-round`) from it. The pages also carry the
+  committed round's dates as written text, so they are right without the
+  server. Preview with
   `?preview-form=1` (forces the open state) or
   `?preview-at=<ISO date WITH offset, e.g. 2026-10-16T09:00:00-04:00>` (the
   whole site as of that moment; sticks for the tab, `?preview-at=off` ends
@@ -117,7 +125,7 @@ or `caddy file-server --listen :8777`.
   `PREVIEW_HOSTS` in `js/main.js` — staging and its before./open./closed.
   copies, the NAS, localhost — never on production) — both are visual only.
   Checks: `python _tools/verify_integrity.py` (check 6, which also compares
-  `DEFAULT_CLOSES_AT` with the pages) and
+  the committed rounds with the pages) and
   `python _tools/test_schedule_preview.py` (headless Edge).
 - Preview hosts: `staging.alumoimpact.ca` plus three pinned copies,
   `before.alumoimpact.ca`, `open.alumoimpact.ca` and

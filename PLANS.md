@@ -238,7 +238,8 @@ early → set closes_at in production config.php (overrides the committed defaul
 live within about a minute — host OPcache — so confirm with the probe), give applicants
 /apply-now/?preview-form=1, then fix the HTML dates and DEFAULT_CLOSES_AT and release.
 
-January 4, 2027 reopen (December job, do not build now): remove the Oct 22 extension note
+January 4, 2027 reopen — BUILT 2026-12-17, see "Submission rounds in one spot" at the end of this file. The list below is the plan as it stood in October; what became of each item is recorded there.
+(October plan:) remove the Oct 22 extension note
 (.period-extension, 4 pages + its CSS rule); new dates on all 12 scheduled
 elements (-05:00) + DEFAULT_CLOSES_AT in api/apply.php and closes_at in
 config.example.php (check 6 fails until all three agree), Winter open-card copy (incl. the
@@ -800,3 +801,64 @@ Her email "Student Impact Fund - Website Changes" has two parts. Part one (befor
 Part two (the reopening at Jan 3, 11:59 pm ET — "now open" banner, form back, dates Jan 4 to
 Mar 1, 2027) is NOT built here: see "January 4, 2027 reopen" above. Tyler wants the round and
 its dates set in one place for the whole site; design to agree first.
+
+## Submission rounds in one spot + the Winter 2027 reopening — BUILT 2026-12-17 (branch claude/round-schedule)
+Client email of 2026-12-16, part two (reopen at Jan 3, 11:59 pm ET), plus Tyler's ask: set the
+round and its dates in ONE place and have the whole site follow.
+
+**The one spot.** A list of rounds: name, name_fr, opens, closes — dates typed in EASTERN time
+('2027-01-04 00:00'), no offset; the code works out -05:00 / -04:00.
+- `'rounds'` in api/config.php when the key is there (edit it on the server: live in about a
+  minute, no deploy; it replaces the list entirely), else
+- the list committed in api/_lib.php, `schedule_default_rounds()` — today one round,
+  Winter 2027, 2027-01-04 00:00 to 2027-03-01 23:59. So the release opens and closes on time
+  with NO server edit. Neither server has a 'rounds' key today.
+What follows the list:
+- api/apply.php takes applications only while a round is open (+ close_grace_minutes); a round
+  that cannot be read is left out and logged, so a typo fails closed.
+- SharePoint: the application is filed under the round's name (Winter 2027 / Projects / Region /
+  Title - School) and its row gets Round — apply_graph_config() fills graph.round from the
+  round the application was sent in, stored in submission.json so a retry files it the same.
+  graph.round in config.php still wins if someone sets it; leave it ''. The Round column on
+  ImpactFundApplications exists (Tyler, 2026-12-17).
+- Pages: /api/schedule.php (new, GET, public, nothing secret) hands /js/main.js the list. It sets
+  data-opens-at / data-closes-at on the 14 scheduled elements and writes the [data-round] text:
+  "current" (open round's dates), "next" (next round's dates, or "to be announced"),
+  "next-opens", "pill-closed", "list" (home card). data-round-needs="next" hides its element
+  when no round is still to come.
+- The pages also carry the committed round as written text and dates, and main.js runs the
+  same code on those first — so a page is right with no server, and nothing flashes.
+  verify_integrity.py check 6 fails if the pages' dates are not one of the committed rounds.
+- NO switch-over day any more: add the next round to the list when Alumo gives its dates.
+  While a round is open the open cards show "Next submission period: …" for the one after it;
+  after it closes the closed cards name the next one, or say "To be announced" / "À venir".
+- The old top-level opens_at / closes_at config keys and DEFAULT_CLOSES_AT are NOT read any
+  more. (Production's old opens_at line is harmless; it can be deleted.)
+
+**Copy changed** (client wording where given):
+- Open period card (home + About): "The submission period is now open." / « La période de
+  soumission est maintenant ouverte. » (her French; the English is ours, she said fine), dates
+  below, Apply Now. The Oct 22 extension note and its CSS are gone.
+- Submit your idea: new line under the title while open, "The submission period is open from
+  January 4 to March 1, 2027." / « La période de soumission est ouverte du 4 janvier au 1er mars
+  2027. »; the form comes back by itself; the closed note and card go.
+- Hero pill while open: back to "Submissions are open — apply now!" (the September wording).
+- Home "When can I submit" card: the Fall 2026 line is gone; it lists the rounds still running
+  or to come.
+- Ours, to keep the text free of a round name that would go stale: the closed note on Submit
+  your idea now ends "…when they reopen!" (was "…reopen for Winter 2027!"), the Partners note
+  says "for the next submission period" (was "for Winter 2027"), and the form's "closed" error
+  no longer names a date. Flagged to Tyler.
+
+**Not done / to know**
+- NOT RUN on a real server: api/schedule.php and the new gate have only run in CI (Docker).
+  After the first deploy: open /api/schedule.php (one round, -05:00 dates) and run the safe
+  probe from config.example.php (403 until Jan 4).
+- _tools/test_schedule_preview.py still hardcodes the Fall 2026 window and was NOT updated (it
+  cannot run on Tyler's machine: headless Edge never reports back). It will fail as it stands.
+  Local check instead: `py _tools/dev_rounds_server.py --rounds <json>` + ?preview-at=….
+- The before./open./closed. copies need nothing: they take their moments from the list.
+- .cpanel.yml still has the september-preview lines (harmless; its sed no longer matches).
+- Winter 2027 winners will need their own winners/completion pages and frozen school list
+  (js/winners-schools-fall-2026.js is Fall's) — not asked for yet.
+- After Mar 1 the site says "To be announced" until a Fall 2027 round is added to the list.

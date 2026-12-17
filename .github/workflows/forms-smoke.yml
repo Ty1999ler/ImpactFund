@@ -344,15 +344,110 @@ jobs:
           test "$(jq -r .test /tmp/submission.json)" = "true"
           test "$(jq -r .delivery.status /tmp/submission.json)" = "delivered"
 
-      # ---- Schedule gates (Oct 2026). Each case runs its own container from
-      # the same image, with a copy of config.ci.php whose closes_at line is
-      # rewritten by sed (grep -q proves each sed really matched). Separate
-      # containers also mean separate rate-limit stores.
-      - name: Apply — after closes_at + grace the endpoint answers 403 (preview params ignored, nothing stored)
+      # ---- Schedule gate (rounds, Dec 2026). Each case runs its own container
+      # from the same image, with a copy of config.ci.php whose rounds lines
+      # are rewritten by sed (the greps prove each sed really matched).
+      # Separate containers also mean separate rate-limit stores.
+      - name: Schedule — the CI config's markers are where the seds expect them
         run: |
           set -euo pipefail
-          sed "s/'closes_at' => ''/'closes_at' => '2020-01-01T00:00:00-05:00'/" api/config.ci.php > /tmp/config.closed.php
-          grep -q "'closes_at' => '2020-01-01T00:00:00-05:00'" /tmp/config.closed.php
+          test "$(grep -c '// ci-round-closes$' api/config.ci.php)" = "1"
+          test "$(grep -c '// ci-rounds$' api/config.ci.php)" = "3"
+          grep -q "^         'closes' => '2099-12-31 23:59'\], // ci-round-closes$" api/config.ci.php
+
+      - name: Schedule — api/schedule.php hands the pages the rounds in force
+        run: |
+          set -euo pipefail
+          curl -fsS -D /tmp/sched.headers -o /tmp/sched.json http://localhost:8777/api/schedule.php
+          cat /tmp/sched.json; echo
+          grep -qi '^content-type: application/json' /tmp/sched.headers
+          test "$(jq -r .ok /tmp/sched.json)" = "true"
+          test "$(jq -r '.rounds | length' /tmp/sched.json)" = "1"
+          test "$(jq -r '.rounds[0].name' /tmp/sched.json)" = "CI Open Round"
+          test "$(jq -r '.rounds[0].name_fr' /tmp/sched.json)" = "Ronde CI"
+          # Eastern time, offset worked out per day: January is -05:00.
+          test "$(jq -r '.rounds[0].opens_at' /tmp/sched.json)" = "2020-01-01T00:00:00-05:00"
+          test "$(jq -r '.rounds[0].closes_at' /tmp/sched.json)" = "2099-12-31T23:59:59-05:00"
+          test "$(jq -r '.rounds[0].opens_on' /tmp/sched.json)" = "2020-01-01"
+          test "$(jq -r '.rounds[0].closes_on' /tmp/sched.json)" = "2099-12-31"
+          # GET only.
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST http://localhost:8777/api/schedule.php)" = "405"
+
+      - name: Schedule — rounds rules and helpers (php CLI)
+        run: |
+          set -euo pipefail
+          docker exec -i -u www-data site php <<'PHP'
+          <?php
+          require '/var/www/html/api/_lib.php';
+          $failed = false;
+          $expect = function ($label, $ok) use (&$failed) {
+              echo ($ok ? 'ok    ' : 'FAIL  ') . $label . "\n";
+              if (!$ok) $failed = true;
+          };
+          $t = function ($s) { return strtotime($s); };
+          // Eastern time, the offset worked out for the day.
+          $expect('winter opening is -05:00', schedule_round_time('2027-01-04 00:00', false) === $t('2027-01-04T00:00:00-05:00'));
+          $expect('summer opening is -04:00', schedule_round_time('2027-09-01 00:00', false) === $t('2027-09-01T00:00:00-04:00'));
+          $expect('opens, date only = 00:00', schedule_round_time('2027-01-04', false) === $t('2027-01-04T00:00:00-05:00'));
+          $expect('closes, date only = 23:59:59', schedule_round_time('2027-03-01', true) === $t('2027-03-01T23:59:59-05:00'));
+          $expect('closes HH:MM runs to the end of the minute', schedule_round_time('2027-03-01 23:59', true) === $t('2027-03-01T23:59:59-05:00'));
+          $expect('closes with seconds is taken as written', schedule_round_time('2027-03-01 17:00:00', true) === $t('2027-03-01T17:00:00-05:00'));
+          $expect('a T between date and time is fine', schedule_round_time('2027-03-01T23:59', true) === $t('2027-03-01T23:59:59-05:00'));
+          $expect('an explicit offset is honoured', schedule_round_time('2027-03-02T04:59:59Z', true) === $t('2027-03-01T23:59:59-05:00'));
+          foreach (['2027-02-30', '2027-13-01', '2027-03-01 24:00', '2027-03-01 23:60', 'March 1, 2027', '', '2027-3-1',
+                    '2027-02-30T23:59:59-05:00'] as $bad) {
+              $expect("'$bad' is not a date", schedule_round_time($bad, true) === null);
+          }
+          $expect('a non-string is not a date', schedule_round_time(20270301, true) === null);
+
+          // The committed list: readable, in order, and what the pages are built from.
+          $d = schedule_rounds([]);
+          $expect('committed list has at least one round', count($d) >= 1);
+          $expect('no rounds key and rounds => null both mean the committed list', schedule_rounds(['rounds' => null]) === $d);
+          $expect("rounds => [] means no round at all", schedule_rounds(['rounds' => []]) === []);
+          $expect('rounds that is not a list -> none (fail closed)', schedule_rounds(['rounds' => 'Winter 2027']) === []);
+
+          $w = ['name' => 'Winter 2027', 'name_fr' => 'Hiver 2027', 'opens' => '2027-01-04 00:00', 'closes' => '2027-03-01 23:59'];
+          $f = ['name' => 'Fall 2027', 'opens' => '2027-09-01', 'closes' => '2027-10-15'];
+          $r = schedule_rounds(['rounds' => [$f, $w]]);
+          $expect('rounds come back oldest first', count($r) === 2 && $r[0]['name'] === 'Winter 2027' && $r[1]['name'] === 'Fall 2027');
+          $expect('name_fr falls back to name', $r[1]['name_fr'] === 'Fall 2027' && $r[0]['name_fr'] === 'Hiver 2027');
+          $expect('a round without a name is left out', count(schedule_rounds(['rounds' => [['opens' => '2027-01-04', 'closes' => '2027-03-01'], $f]])) === 1);
+          $expect('a round with a bad date is left out', count(schedule_rounds(['rounds' => [['closes' => 'soon'] + $w, $f]])) === 1);
+          $expect('opens not before closes is left out', schedule_rounds(['rounds' => [['opens' => '2027-03-02'] + $w]]) === []);
+          $expect('an overlapping round is left out', count(schedule_rounds(['rounds' => [$w, ['name' => 'X', 'opens' => '2027-02-01', 'closes' => '2027-04-01']]])) === 1);
+
+          $open = $r[0]['opens_ts']; $close = $r[0]['closes_ts'];
+          $expect('closed one second before the opening', schedule_open_round($r, $open - 1) === null);
+          $expect('open from the opening exactly', schedule_open_round($r, $open)['name'] === 'Winter 2027');
+          $expect('open one second before the close', schedule_open_round($r, $close - 1)['name'] === 'Winter 2027');
+          $expect('pages: closed from the close exactly', schedule_open_round($r, $close) === null);
+          $expect('submissions: open inside the grace', schedule_open_round($r, $close + 14 * 60, 15)['name'] === 'Winter 2027');
+          $expect('submissions: closed after the grace', schedule_open_round($r, $close + 15 * 60, 15) === null);
+          $expect('the second round opens on its own', schedule_open_round($r, $r[1]['opens_ts'])['name'] === 'Fall 2027');
+          $expect('between two rounds: one is still to come', schedule_has_upcoming($r, $close + 3600) === true);
+          $expect('after the last round: none to come', schedule_has_upcoming($r, $r[1]['closes_ts']) === false);
+
+          $p = schedule_public($r);
+          $expect('public: winter dates carry -05:00', $p[0]['opens_at'] === '2027-01-04T00:00:00-05:00' && $p[0]['closes_at'] === '2027-03-01T23:59:59-05:00');
+          $expect('public: fall dates carry -04:00', $p[1]['opens_at'] === '2027-09-01T00:00:00-04:00' && $p[1]['closes_at'] === '2027-10-15T23:59:59-04:00');
+          $expect('public: Eastern calendar days', $p[0]['opens_on'] === '2027-01-04' && $p[0]['closes_on'] === '2027-03-01');
+
+          // The SharePoint round follows the round the application was sent in.
+          $cfg = ['submissions_dir' => '/tmp/x', 'graph' => ['round' => '']];
+          $expect('graph round: the application round when config names none', apply_graph_config($cfg, 'Winter 2027')['round'] === 'Winter 2027');
+          $cfg['graph']['round'] = 'Pinned';
+          $expect('graph round: a configured one wins', apply_graph_config($cfg, 'Winter 2027')['round'] === 'Pinned');
+          $cfg['graph']['round'] = '';
+          $expect('graph round: an old archive (no round) leaves config as it is', apply_graph_config($cfg, null)['round'] === '');
+          exit($failed ? 1 : 0);
+          PHP
+
+      - name: Apply — after the round's close + grace the endpoint answers 403 (preview params ignored, nothing stored)
+        run: |
+          set -euo pipefail
+          sed "s|'closes' => '2099-12-31 23:59'\], // ci-round-closes|'closes' => '2020-06-01 23:59'], // ci-round-closes|" api/config.ci.php > /tmp/config.closed.php
+          grep -q "'closes' => '2020-06-01 23:59'\], // ci-round-closes" /tmp/config.closed.php
           docker run -d --name site-closed -p 8778:8777 \
             -v /tmp/config.closed.php:/var/www/html/api/config.php:ro site
           curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-connrefused \
@@ -392,9 +487,10 @@ jobs:
       - name: Apply — inside the grace window the gate stays open (422)
         run: |
           set -euo pipefail
+          # An explicit offset (Z) is honoured as written, to the second.
           past=$(date -u -d '5 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
-          sed "s/'closes_at' => ''/'closes_at' => '$past'/" api/config.ci.php > /tmp/config.grace.php
-          grep -q "'closes_at' => '$past'" /tmp/config.grace.php
+          sed "s|'closes' => '2099-12-31 23:59'\], // ci-round-closes|'closes' => '$past'], // ci-round-closes|" api/config.ci.php > /tmp/config.grace.php
+          grep -q "'closes' => '$past'\], // ci-round-closes" /tmp/config.grace.php
           # The window this case relies on: the TOP-LEVEL key (4-space indent),
           # not the winners block's own close_grace_minutes.
           grep -q "^    'close_grace_minutes' => 15," /tmp/config.grace.php
@@ -408,12 +504,15 @@ jobs:
             http://localhost:8779/api/apply.php)
           cat /tmp/body.json; echo
           test "$status" = "422"
+          # The pages get no grace: for them the round is over.
+          curl -fsS -o /tmp/sched.json http://localhost:8779/api/schedule.php
+          test "$(jq -r '.rounds[0].closes_at' /tmp/sched.json | cut -c1-16)" = "$(TZ=America/Toronto date -d "$past" +%Y-%m-%dT%H:%M)"
 
-      - name: Apply — a closes_at that does not parse fails CLOSED (403, logged)
+      - name: Apply — a round whose close does not parse fails CLOSED (403, logged)
         run: |
           set -euo pipefail
-          sed "s/'closes_at' => ''/'closes_at' => 'not-a-date'/" api/config.ci.php > /tmp/config.garbage.php
-          grep -q "'closes_at' => 'not-a-date'" /tmp/config.garbage.php
+          sed "s|'closes' => '2099-12-31 23:59'\], // ci-round-closes|'closes' => 'not-a-date'], // ci-round-closes|" api/config.ci.php > /tmp/config.garbage.php
+          grep -q "'closes' => 'not-a-date'\], // ci-round-closes" /tmp/config.garbage.php
           docker run -d --name site-garbage -p 8780:8777 \
             -v /tmp/config.garbage.php:/var/www/html/api/config.php:ro site
           curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-connrefused \
@@ -423,36 +522,51 @@ jobs:
           cat /tmp/body.json; echo
           test "$status" = "403"
           test "$(jq -r .error /tmp/body.json)" = "Submissions are now closed."
+          # The pages are told there is no round either.
+          curl -fsS -o /tmp/sched.json http://localhost:8780/api/schedule.php
+          test "$(jq -r '.rounds | length' /tmp/sched.json)" = "0"
           # error_log() lands in Apache's error log, which the image sends to
           # stderr. Written to a file first: grep -q under pipefail could
           # SIGPIPE docker logs and fail the step on a match.
           for i in 1 2 3 4 5; do
             docker logs site-garbage > /tmp/garbage.log 2>&1 || true
-            grep -q "is not an ISO date with an offset" /tmp/garbage.log && break
+            grep -q "closes is not a date" /tmp/garbage.log && break
             sleep 1
           done
-          grep -q "is not an ISO date with an offset" /tmp/garbage.log
+          grep -q "closes is not a date" /tmp/garbage.log
 
-      - name: Apply — with no closes_at key the committed default applies
+      - name: Apply — with no rounds key the committed list applies
         run: |
           set -euo pipefail
-          # The TOP-LEVEL key (4-space indent), not one in the winners block.
-          sed "/^    'closes_at' => ''/d" api/config.ci.php > /tmp/config.default.php
-          if grep -q "^    'closes_at'" /tmp/config.default.php; then echo "sed did not remove closes_at"; exit 1; fi
-          default=$(sed -n "s/^const DEFAULT_CLOSES_AT = '\(.*\)';$/\1/p" api/apply.php)
-          test -n "$default"
-          # Expected answer from the clock: 422 (past the gate) until
-          # DEFAULT_CLOSES_AT + 15 minutes' grace, 403 after.
-          if [ "$(date -u +%s)" -lt "$(( $(date -d "$default" +%s) + 15 * 60 ))" ]; then want=422; else want=403; fi
+          # The three top-level rounds lines go; nothing else carries the marker.
+          sed -e '/\/\/ ci-rounds$/d' -e '/\/\/ ci-round-closes$/d' api/config.ci.php > /tmp/config.default.php
+          if grep -q "ci-round-closes$\|ci-rounds$\|'rounds'" /tmp/config.default.php; then echo "sed did not remove the rounds key"; exit 1; fi
           docker run -d --name site-default -p 8781:8777 \
             -v /tmp/config.default.php:/var/www/html/api/config.php:ro site
           curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-connrefused \
             --retry-all-errors http://localhost:8781/
+          # What the release ships with, as the pages see it.
+          curl -fsS -o /tmp/sched.json http://localhost:8781/api/schedule.php
+          cat /tmp/sched.json; echo
+          test "$(jq -r '.rounds | length' /tmp/sched.json)" -ge 1
+          # Expected answer from the clock and that list: 422 (past the gate)
+          # while a round is open (15 minutes' grace after its close), else 403
+          # — "not open yet" while one is still to come, "now closed" after.
+          now=$(date -u +%s)
+          want=403; wantmsg="Submissions are now closed."
+          n=$(jq -r '.rounds | length' /tmp/sched.json)
+          for i in $(seq 0 $((n - 1))); do
+            o=$(date -d "$(jq -r ".rounds[$i].opens_at" /tmp/sched.json)" +%s)
+            c=$(date -d "$(jq -r ".rounds[$i].closes_at" /tmp/sched.json)" +%s)
+            if [ "$now" -ge "$o" ] && [ "$now" -lt "$((c + 15 * 60))" ]; then want=422; fi
+            if [ "$o" -gt "$now" ]; then wantmsg="Submissions are not open yet."; fi
+          done
           status=$(curl -sS -o /tmp/body.json -w '%{http_code}' -F primary_first_name='Probe' \
             http://localhost:8781/api/apply.php)
           cat /tmp/body.json; echo
-          echo "DEFAULT_CLOSES_AT=$default, expected $want"
+          echo "expected $want"
           test "$status" = "$want"
+          if [ "$want" = "403" ]; then test "$(jq -r .error /tmp/body.json)" = "$wantmsg"; fi
 
       - name: Container logs (on failure)
         if: failure()
